@@ -110,3 +110,51 @@ jobs:
           file: ./frontend/Dockerfile
           push: true
           tags: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:latest
+
+  deploy-backend:
+    name: Deploy Backend - Student A
+    needs: [build-and-push-backend]
+    runs-on: [self-hosted, Windows, X64, backend-server]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan - Backend
+        run: terraform plan -target=module.backend
+
+  deploy-frontend:
+    name: Deploy Frontend - Student B
+    needs: [build-and-push-frontend]
+    runs-on: [self-hosted, Windows, X64, frontend-server]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan - Frontend
+        run: terraform plan -target=module.frontend
