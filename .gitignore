@@ -13,12 +13,3 @@ events.db
 
 .vscode/
 .idea/
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfstate.backup
-*.tfvars
-crash.log
-__pycache__/
-*.pyc
-.env
