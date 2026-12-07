@@ -41,4 +41,4 @@ class EventManagerHandler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 80), EventManagerHandler).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", 8080), EventManagerHandler).serve_forever()

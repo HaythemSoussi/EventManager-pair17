@@ -1,3 +1,4 @@
+
 terraform {
   required_providers {
     kubernetes = {
@@ -12,8 +13,6 @@ provider "kubernetes" {
   config_context = "docker-desktop"
 }
 
-
-
 module "backend" {
   source = "./modules/backend"
 
@@ -23,7 +22,6 @@ module "backend" {
 
 module "frontend" {
   source = "./modules/frontend"
+
+  backend_api_url = var.backend_api_url
 }
-
-
-

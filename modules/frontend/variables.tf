@@ -7,5 +7,5 @@ variable "frontend_image" {
 variable "backend_api_url" {
   description = "Backend API base URL on Laptop A"
   type        = string
-  default     = "http://LAPTOP_A_IP:8000"
+  default     = "http://backend-service:8000"
 }
