@@ -15,11 +15,20 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: backend
           image: eventmanager-pair17-backend:latest
           ports:
             - containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: DATABASE_URL
               value: sqlite:////app/data/events.db
@@ -38,7 +47,11 @@ spec:
           volumeMounts:
             - name: sqlite-data
               mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: sqlite-data
           persistentVolumeClaim:
             claimName: sqlite-pvc
+        - name: tmp
+          emptyDir: {}
