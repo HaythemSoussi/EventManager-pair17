@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Event Details</title>
+</head>
+<body>
+  <header>
+    <h1>Event Details</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+  <main>
+    <div id="success-msg" style="display:none;">Event saved successfully!</div>
+    <div id="event-info"></div>
+    <h2>Participants</h2>
+    <ul id="participants-list"></ul>
+  </main>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get("id");
+    if (params.get("created") === "1") {
+      document.getElementById("success-msg").style.display = "block";
+    }
+    if (eventId) {
+      fetch(`/events/${eventId}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(ev => {
+          if (ev) {
+            document.getElementById("event-info").innerHTML =
+              `<h2>${ev.title || ""}</h2><p>${ev.location || ""} - Capacity: ${ev.capacity || ""}</p>`;
+          }
+        });
+      fetch(`/events/${eventId}/participants`)
+        .then(r => r.ok ? r.json() : [])
+        .then(parts => {
+          const list = Array.isArray(parts) ? parts : (parts.participants || []);
+          document.getElementById("participants-list").innerHTML =
+            list.map(p => `<li>${p.name || p.email || JSON.stringify(p)}</li>`).join("");
+        });
+    }
+  </script>
+</body>
+</html>

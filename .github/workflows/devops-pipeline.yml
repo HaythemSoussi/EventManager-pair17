@@ -3,21 +3,22 @@ name: Event Manager CI/CD Pipeline
 
 on:
   push:
-    branches: [feature/iac-backend]
+    branches:
+      - feature/lab8-postgres-backend
   pull_request:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
 
-# Prevent two Terraform deployments from running simultaneously.
 concurrency:
   group: eventmanager-local-terraform
   cancel-in-progress: false
 
 jobs:
   test:
-    name: Python Tests
+    name: Python Unit and API Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -36,8 +37,8 @@ jobs:
           pip install -r requirements.txt
           pip install pytest
 
-      - name: Run tests
-        run: python -m pytest -q
+      - name: Run Python tests
+        run: python -m pytest -q --ignore=tests/test_e2e_selenium.py
 
   terraform-check:
     name: Terraform Validation and Security
@@ -67,19 +68,21 @@ jobs:
           soft_fail: true
 
       - name: Trivy Security Scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: config
           scan-ref: .
           severity: HIGH,CRITICAL
           exit-code: "1"
-          skip-dirs: actions-runner,actions-runner2,k8s
+          skip-dirs: actions-runner,actions-runner2,.terraform
 
   build-and-push-backend:
     name: Build and Push Backend
-    needs: [test, terraform-check]
+    needs:
+      - test
+      - terraform-check
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/lab8-postgres-backend'
 
     steps:
       - name: Checkout repository
@@ -101,9 +104,11 @@ jobs:
 
   build-and-push-frontend:
     name: Build and Push Frontend
-    needs: [test, terraform-check]
+    needs:
+      - test
+      - terraform-check
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/lab8-postgres-backend'
 
     steps:
       - name: Checkout repository
@@ -123,16 +128,16 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:latest
 
-  deploy-backend:
-    name: Deploy Infrastructure and Backend
+  deploy-local:
+    name: Deploy Kubernetes, Ansible and Selenium
     needs:
       - test
       - terraform-check
       - build-and-push-backend
       - build-and-push-frontend
     runs-on: [self-hosted, Windows, X64, backend-server]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
-    timeout-minutes: 20
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/lab8-postgres-backend'
+    timeout-minutes: 30
 
     env:
       PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
@@ -140,7 +145,7 @@ jobs:
       TF_VAR_frontend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:latest
 
     steps:
-      - name: Verify local project and Terraform state
+      - name: Verify local project, runner and Kubernetes
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -152,17 +157,17 @@ jobs:
 
           $head = (git rev-parse HEAD).Trim()
           if ($head -ne $env:GITHUB_SHA) {
-            throw "Local project commit does not match the GitHub commit."
+            throw "Local project HEAD does not match the pushed GitHub commit."
           }
 
           $branch = (git branch --show-current).Trim()
-          if ($branch -ne "feature/iac-backend") {
+          if ($branch -ne "feature/lab8-postgres-backend") {
             throw "Unexpected local branch: $branch"
           }
 
           $dirty = git status --porcelain
           if ($dirty) {
-            throw "Local project has uncommitted changes. Commit them before deployment."
+            throw "Local project is not clean. Commit all changes before deployment."
           }
 
           $context = (kubectl config current-context).Trim()
@@ -175,17 +180,26 @@ jobs:
             "module.backend.kubernetes_persistent_volume_claim.sqlite_pvc",
             "module.backend.kubernetes_service.backend",
             "module.frontend.kubernetes_deployment.frontend_deployment",
-            "module.frontend.kubernetes_service.frontend_service"
+            "module.frontend.kubernetes_service.frontend_service",
+            "module.postgres.kubernetes_deployment.postgres",
+            "module.postgres.kubernetes_persistent_volume_claim.postgres_pvc",
+            "module.postgres.kubernetes_secret.postgres_secret",
+            "module.postgres.kubernetes_service.postgres"
           )
 
           $actual = @(terraform state list)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not read Terraform state."
+          }
+
           foreach ($resource in $expected) {
             if ($actual -notcontains $resource) {
               throw "Terraform state is missing resource: $resource"
             }
           }
 
-          Write-Host "Local state verified. All five resources are present."
+          Write-Host "All nine expected Terraform resources are present."
+          kubectl get nodes
 
       - name: Terraform Format, Init and Validate
         shell: powershell
@@ -224,7 +238,7 @@ jobs:
             $destructive | ForEach-Object {
               Write-Host "Destructive change detected: $($_.address)"
             }
-            throw "Deployment blocked: Terraform plan contains resource deletion or replacement."
+            throw "Deployment blocked: Terraform plan contains deletion or replacement."
           }
 
           Write-Host "Safety check passed: no resource deletion or replacement."
@@ -238,91 +252,87 @@ jobs:
           terraform apply -input=false -auto-approve tfplan
           if ($LASTEXITCODE -ne 0) { throw "Terraform apply failed." }
 
-      - name: Restart and Verify Backend
+      - name: Verify Kubernetes deployments
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
 
-          kubectl rollout restart deployment/backend-deployment
-          if ($LASTEXITCODE -ne 0) { throw "Backend restart failed." }
-
-          kubectl rollout status deployment/backend-deployment --timeout=180s
-          if ($LASTEXITCODE -ne 0) { throw "Backend rollout failed." }
+          foreach ($deployment in @(
+            "backend-deployment",
+            "frontend-deployment",
+            "postgres-deployment"
+          )) {
+            kubectl rollout status "deployment/$deployment" --timeout=180s
+            if ($LASTEXITCODE -ne 0) {
+              throw "Rollout failed: $deployment"
+            }
+          }
 
           kubectl get pods
           kubectl get services
 
-  deploy-frontend:
-    name: Deploy and Verify Frontend
-    needs: [deploy-backend]
-    runs-on: [self-hosted, Windows, X64, frontend-server]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
-    timeout-minutes: 15
+      - name: Run Ansible PostgreSQL seed in WSL
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
 
-    env:
-      PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
+          wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/PC/Desktop/dops/EventManager-Pair17 && ansible-playbook -i inventory.ini playbooks/seed_database.yml"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Ansible PostgreSQL seed failed."
+          }
 
-    steps:
-      - name: Verify local project
+      - name: Run Ansible Nginx deployment in WSL
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/PC/Desktop/dops/EventManager-Pair17 && ansible-playbook -i inventory.ini playbooks/configure_nginx.yml"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Ansible Nginx deployment failed."
+          }
+
+      - name: Verify seeded database
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          kubectl exec deployment/postgres-deployment -- psql -v ON_ERROR_STOP=1 -U eventmanager -d eventsdb -c "SELECT id, title, date FROM events ORDER BY id;"
+          if ($LASTEXITCODE -ne 0) {
+            throw "PostgreSQL verification failed."
+          }
+
+      - name: Selenium End-to-End Tests through Nginx
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           Set-Location $env:PROJECT_DIR
 
-          $head = (git rev-parse HEAD).Trim()
-          if ($head -ne $env:GITHUB_SHA) {
-            throw "Local project commit does not match the GitHub commit."
-          }
-
-          if (!(Test-Path "terraform.tfstate")) {
-            throw "Local Terraform state is missing."
-          }
-
-          if ((kubectl config current-context).Trim() -ne "docker-desktop") {
-            throw "Unexpected Kubernetes context."
-          }
-
-      - name: Restart and Verify Frontend
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          kubectl rollout restart deployment/frontend-deployment
-          if ($LASTEXITCODE -ne 0) { throw "Frontend restart failed." }
-
-          kubectl rollout status deployment/frontend-deployment --timeout=180s
-          if ($LASTEXITCODE -ne 0) { throw "Frontend rollout failed." }
-
-          kubectl get deployment
-          kubectl get services
-
-      - name: End-to-End API Check
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-
           $kubectl = (Get-Command kubectl.exe -ErrorAction Stop).Source
+          $stdout = Join-Path $env:TEMP "nginx-port-forward-out.log"
+          $stderr = Join-Path $env:TEMP "nginx-port-forward-err.log"
+
           $portForward = Start-Process -FilePath $kubectl `
-            -ArgumentList "port-forward service/frontend-service 18080:80" `
-            -PassThru -WindowStyle Hidden
+            -ArgumentList @("port-forward", "service/nginx-service", "18081:8080", "--address", "127.0.0.1") `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput $stdout `
+            -RedirectStandardError $stderr
 
           try {
-            $success = $false
+            $ready = $false
 
             for ($i = 0; $i -lt 30; $i++) {
               if ($portForward.HasExited) {
-                throw "kubectl port-forward stopped unexpectedly."
+                Get-Content $stderr -ErrorAction SilentlyContinue
+                throw "Nginx port-forward stopped unexpectedly."
               }
 
               try {
                 $response = Invoke-WebRequest `
-                  -Uri "http://127.0.0.1:18080/api/events/" `
-                  -UseBasicParsing -TimeoutSec 5
+                  -Uri "http://127.0.0.1:18081/" `
+                  -UseBasicParsing -TimeoutSec 3
 
                 if ($response.StatusCode -eq 200) {
-                  Write-Host "Frontend API check succeeded: HTTP 200"
-                  Write-Host $response.Content
-                  $success = $true
+                  $ready = $true
                   break
                 }
               }
@@ -331,12 +341,41 @@ jobs:
               }
             }
 
-            if (!$success) {
-              throw "Frontend API endpoint did not return HTTP 200."
+            if (!$ready) {
+              throw "Nginx did not become ready on port 18081."
+            }
+
+            $api = Invoke-WebRequest `
+              -Uri "http://127.0.0.1:18081/events/" `
+              -UseBasicParsing -TimeoutSec 10
+
+            if ($api.StatusCode -ne 200) {
+              throw "Nginx events API check failed."
+            }
+
+            $env:FRONTEND_URL = "http://127.0.0.1:18081"
+            python -m pytest -v tests/test_e2e_selenium.py
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Selenium end-to-end tests failed."
             }
           }
           finally {
-            if (!$portForward.HasExited) {
+            if ($portForward -and !$portForward.HasExited) {
               Stop-Process -Id $portForward.Id -Force
             }
           }
+
+      - name: Final deployment summary
+        if: success()
+        shell: powershell
+        run: |
+          Write-Host "=========================================="
+          Write-Host "EVENT MANAGER CI/CD PIPELINE SUCCESSFUL"
+          Write-Host "Python tests: PASSED"
+          Write-Host "Terraform: APPLIED SAFELY"
+          Write-Host "Docker images: BUILT AND PUSHED"
+          Write-Host "Kubernetes: VERIFIED"
+          Write-Host "Ansible: COMPLETED"
+          Write-Host "Selenium E2E: PASSED"
+          Write-Host "=========================================="

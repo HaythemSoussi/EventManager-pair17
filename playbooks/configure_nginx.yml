@@ -1,0 +1,46 @@
+---
+- name: Deploy and configure Nginx in Kubernetes
+  hosts: local
+  gather_facts: false
+
+  tasks:
+    - name: Create or update frontend HTML ConfigMap
+      shell: |
+        kubectl create configmap nginx-html \
+          --from-file=frontend/public/ \
+          --dry-run=client -o yaml | kubectl apply -f -
+      args:
+        chdir: "{{ playbook_dir }}/.."
+      register: html_config
+      changed_when: "'configured' in html_config.stdout or 'created' in html_config.stdout"
+
+    - name: Create or update Nginx configuration ConfigMap
+      shell: |
+        kubectl create configmap nginx-config \
+          --from-file=default.conf=nginx.conf \
+          --dry-run=client -o yaml | kubectl apply -f -
+      args:
+        chdir: "{{ playbook_dir }}/.."
+      register: nginx_config
+      changed_when: "'configured' in nginx_config.stdout or 'created' in nginx_config.stdout"
+
+    - name: Apply Nginx Deployment and Service
+      command:
+        argv:
+          - kubectl
+          - apply
+          - -f
+          - k8s/nginx.yaml
+      args:
+        chdir: "{{ playbook_dir }}/.."
+
+    - name: Restart Nginx to load updated configuration
+      command: kubectl rollout restart deployment/nginx-deployment
+
+    - name: Wait for Nginx rollout
+      command: kubectl rollout status deployment/nginx-deployment --timeout=120s
+      changed_when: false
+
+    - name: Display Nginx service
+      command: kubectl get service nginx-service
+      changed_when: false

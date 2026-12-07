@@ -46,15 +46,54 @@ resource "kubernetes_deployment" "backend" {
           run_as_user     = 1000
           fs_group        = 1000
         }
+
         automount_service_account_token = false
         enable_service_links            = false
+
         container {
           name  = "backend"
           image = var.backend_image
+
           env {
-            name  = "DATABASE_URL"
-            value = "sqlite:////app/data/events.db"
+            name  = "POSTGRES_HOST"
+            value = "postgres-service"
           }
+
+          env {
+            name  = "POSTGRES_PORT"
+            value = "5432"
+          }
+
+          env {
+            name = "POSTGRES_USER"
+            value_from {
+              secret_key_ref {
+                name = "postgres-secret"
+                key  = "POSTGRES_USER"
+              }
+            }
+          }
+
+          env {
+            name = "POSTGRES_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = "postgres-secret"
+                key  = "POSTGRES_PASSWORD"
+              }
+            }
+          }
+
+          env {
+            name = "POSTGRES_DB"
+            value_from {
+              secret_key_ref {
+                name = "postgres-secret"
+                key  = "POSTGRES_DB"
+              }
+            }
+          }
+
           port {
             container_port = 8000
           }
@@ -79,23 +118,12 @@ resource "kubernetes_deployment" "backend" {
               port = 8000
             }
           }
-
-          volume_mount {
-            name       = "sqlite-data"
-            mount_path = "/app/data"
-          }
-        }
-
-        volume {
-          name = "sqlite-data"
-
-          persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim.sqlite_pvc.metadata[0].name
-          }
         }
       }
     }
   }
+
+  wait_for_rollout = true
 }
 
 resource "kubernetes_service" "backend" {
