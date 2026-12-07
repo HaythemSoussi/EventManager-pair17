@@ -3,12 +3,17 @@ name: Event Manager CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [feature/iac-backend]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
+
+# Prevent two Terraform deployments from running simultaneously.
+concurrency:
+  group: eventmanager-local-terraform
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -56,6 +61,11 @@ jobs:
       - name: Terraform Validate
         run: terraform validate
 
+      - name: tfsec Security Scan
+        uses: aquasecurity/tfsec-action@v1.0.0
+        with:
+          soft_fail: true
+
       - name: Trivy Security Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -63,13 +73,13 @@ jobs:
           scan-ref: .
           severity: HIGH,CRITICAL
           exit-code: "1"
-          skip-dirs: actions-runner,k8s
+          skip-dirs: actions-runner,actions-runner2,k8s
 
   build-and-push-backend:
     name: Build and Push Backend
     needs: [test, terraform-check]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
 
     steps:
       - name: Checkout repository
@@ -93,7 +103,7 @@ jobs:
     name: Build and Push Frontend
     needs: [test, terraform-check]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
 
     steps:
       - name: Checkout repository
@@ -112,3 +122,221 @@ jobs:
           file: ./frontend/Dockerfile
           push: true
           tags: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:latest
+
+  deploy-backend:
+    name: Deploy Infrastructure and Backend
+    needs:
+      - test
+      - terraform-check
+      - build-and-push-backend
+      - build-and-push-frontend
+    runs-on: [self-hosted, Windows, X64, backend-server]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
+    timeout-minutes: 20
+
+    env:
+      PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
+      TF_VAR_backend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-backend:latest
+      TF_VAR_frontend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:latest
+
+    steps:
+      - name: Verify local project and Terraform state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          if (!(Test-Path "terraform.tfstate")) {
+            throw "Local Terraform state is missing. Deployment cancelled."
+          }
+
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:GITHUB_SHA) {
+            throw "Local project commit does not match the GitHub commit."
+          }
+
+          $branch = (git branch --show-current).Trim()
+          if ($branch -ne "feature/iac-backend") {
+            throw "Unexpected local branch: $branch"
+          }
+
+          $dirty = git status --porcelain
+          if ($dirty) {
+            throw "Local project has uncommitted changes. Commit them before deployment."
+          }
+
+          $context = (kubectl config current-context).Trim()
+          if ($context -ne "docker-desktop") {
+            throw "Unexpected Kubernetes context: $context"
+          }
+
+          $expected = @(
+            "module.backend.kubernetes_deployment.backend",
+            "module.backend.kubernetes_persistent_volume_claim.sqlite_pvc",
+            "module.backend.kubernetes_service.backend",
+            "module.frontend.kubernetes_deployment.frontend_deployment",
+            "module.frontend.kubernetes_service.frontend_service"
+          )
+
+          $actual = @(terraform state list)
+          foreach ($resource in $expected) {
+            if ($actual -notcontains $resource) {
+              throw "Terraform state is missing resource: $resource"
+            }
+          }
+
+          Write-Host "Local state verified. All five resources are present."
+
+      - name: Terraform Format, Init and Validate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          terraform fmt -check -recursive
+          if ($LASTEXITCODE -ne 0) { throw "Terraform format check failed." }
+
+          terraform init -input=false
+          if ($LASTEXITCODE -ne 0) { throw "Terraform init failed." }
+
+          terraform validate
+          if ($LASTEXITCODE -ne 0) { throw "Terraform validation failed." }
+
+      - name: Terraform Plan and Protect Existing Resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          terraform plan -input=false -out=tfplan
+          if ($LASTEXITCODE -ne 0) { throw "Terraform plan failed." }
+
+          $planJson = terraform show -json tfplan
+          if ($LASTEXITCODE -ne 0) { throw "Could not read Terraform plan." }
+
+          $plan = $planJson | ConvertFrom-Json
+          $destructive = @(
+            $plan.resource_changes |
+            Where-Object { $_.change.actions -contains "delete" }
+          )
+
+          if ($destructive.Count -gt 0) {
+            $destructive | ForEach-Object {
+              Write-Host "Destructive change detected: $($_.address)"
+            }
+            throw "Deployment blocked: Terraform plan contains resource deletion or replacement."
+          }
+
+          Write-Host "Safety check passed: no resource deletion or replacement."
+
+      - name: Apply Terraform
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          terraform apply -input=false -auto-approve tfplan
+          if ($LASTEXITCODE -ne 0) { throw "Terraform apply failed." }
+
+      - name: Restart and Verify Backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          kubectl rollout restart deployment/backend-deployment
+          if ($LASTEXITCODE -ne 0) { throw "Backend restart failed." }
+
+          kubectl rollout status deployment/backend-deployment --timeout=180s
+          if ($LASTEXITCODE -ne 0) { throw "Backend rollout failed." }
+
+          kubectl get pods
+          kubectl get services
+
+  deploy-frontend:
+    name: Deploy and Verify Frontend
+    needs: [deploy-backend]
+    runs-on: [self-hosted, Windows, X64, frontend-server]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/iac-backend'
+    timeout-minutes: 15
+
+    env:
+      PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
+
+    steps:
+      - name: Verify local project
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:GITHUB_SHA) {
+            throw "Local project commit does not match the GitHub commit."
+          }
+
+          if (!(Test-Path "terraform.tfstate")) {
+            throw "Local Terraform state is missing."
+          }
+
+          if ((kubectl config current-context).Trim() -ne "docker-desktop") {
+            throw "Unexpected Kubernetes context."
+          }
+
+      - name: Restart and Verify Frontend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          kubectl rollout restart deployment/frontend-deployment
+          if ($LASTEXITCODE -ne 0) { throw "Frontend restart failed." }
+
+          kubectl rollout status deployment/frontend-deployment --timeout=180s
+          if ($LASTEXITCODE -ne 0) { throw "Frontend rollout failed." }
+
+          kubectl get deployment
+          kubectl get services
+
+      - name: End-to-End API Check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $kubectl = (Get-Command kubectl.exe -ErrorAction Stop).Source
+          $portForward = Start-Process -FilePath $kubectl `
+            -ArgumentList "port-forward service/frontend-service 18080:80" `
+            -PassThru -WindowStyle Hidden
+
+          try {
+            $success = $false
+
+            for ($i = 0; $i -lt 30; $i++) {
+              if ($portForward.HasExited) {
+                throw "kubectl port-forward stopped unexpectedly."
+              }
+
+              try {
+                $response = Invoke-WebRequest `
+                  -Uri "http://127.0.0.1:18080/api/events/" `
+                  -UseBasicParsing -TimeoutSec 5
+
+                if ($response.StatusCode -eq 200) {
+                  Write-Host "Frontend API check succeeded: HTTP 200"
+                  Write-Host $response.Content
+                  $success = $true
+                  break
+                }
+              }
+              catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+
+            if (!$success) {
+              throw "Frontend API endpoint did not return HTTP 200."
+            }
+          }
+          finally {
+            if (!$portForward.HasExited) {
+              Stop-Process -Id $portForward.Id -Force
+            }
+          }
