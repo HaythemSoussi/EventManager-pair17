@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Event</title>
+</head>
+<body>
+  <header>
+    <h1>Create New Event</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+  <main>
+    <form id="create-event-form">
+      <label for="title">Title</label>
+      <input type="text" id="title" name="title" required />
+
+      <label for="location">Location</label>
+      <input type="text" id="location" name="location" required />
+
+      <label for="capacity">Capacity</label>
+      <input type="number" id="capacity" name="capacity" required />
+
+      <button type="submit" id="submit-btn">Submit</button>
+    </form>
+    <div id="feedback"></div>
+  </main>
+  <script>
+    document.getElementById("create-event-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        title: document.getElementById("title").value,
+        location: document.getElementById("location").value,
+        capacity: parseInt(document.getElementById("capacity").value, 10)
+      };
+      const res = await fetch("/events/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const created = await res.json();
+        const targetId = created.id || "";
+        window.location.href = `event-details.html?id=${targetId}&created=1`;
+      } else {
+        document.getElementById("feedback").innerHTML =
+          '<p id="error-msg">Failed to create event.</p>';
+      }
+    });
+  </script>
+</body>
+</html>

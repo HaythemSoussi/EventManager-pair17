@@ -1,0 +1,28 @@
+---
+- name: Seed initial events into PostgreSQL
+  hosts: laptop_a
+  become: true
+  vars:
+    pg_container: postgres
+    pg_user: postgres
+    pg_db: eventsdb
+  tasks:
+    - name: Wait until PostgreSQL accepts connections
+      shell: |
+        docker exec {{ pg_container }} pg_isready -U {{ pg_user }} -d {{ pg_db }}
+      register: pg_ready
+      until: pg_ready.rc == 0
+      retries: 15
+      delay: 2
+
+    - name: Insert initial seed events idempotently
+      shell: |
+        docker exec -i {{ pg_container }} psql -U {{ pg_user }} -d {{ pg_db }} <<'EOF'
+        INSERT INTO events (title, location, capacity)
+        SELECT 'Cloud Native Meetup', 'Constantine', 100
+        WHERE NOT EXISTS (SELECT 1 FROM events WHERE title = 'Cloud Native Meetup');
+
+        INSERT INTO events (title, location, capacity)
+        SELECT 'Kubernetes Workshop', 'Algiers', 60
+        WHERE NOT EXISTS (SELECT 1 FROM events WHERE title = 'Kubernetes Workshop');
+        EOF

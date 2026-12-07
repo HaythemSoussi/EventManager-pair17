@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Participants Management</title>
+</head>
+<body>
+  <header>
+    <h1>Participants</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+  <main>
+    <form id="register-participant-form">
+      <input type="number" id="event-id" placeholder="Event ID" required />
+      <input type="text" id="participant-name" placeholder="Full Name" required />
+      <input type="email" id="participant-email" placeholder="Email" required />
+      <button type="submit">Register Participant</button>
+    </form>
+    <ul id="all-participants"></ul>
+  </main>
+  <script>
+    const form = document.getElementById("register-participant-form");
+    const listEl = document.getElementById("all-participants");
+
+    async function loadParticipants() {
+      const res = await fetch("/participants/");
+      if (res.ok) {
+        const data = await res.json();
+        const items = Array.isArray(data) ? data : (data.participants || []);
+        listEl.innerHTML = items.map(p =>
+          `<li>${p.name || ""} (${p.email || ""}) - Event #${p.event_id || ""}</li>`
+        ).join("");
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        event_id: parseInt(document.getElementById("event-id").value, 10),
+        name: document.getElementById("participant-name").value,
+        email: document.getElementById("participant-email").value
+      };
+      const res = await fetch("/participants/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        form.reset();
+        loadParticipants();
+      }
+    });
+
+    loadParticipants();
+  </script>
+</body>
+</html>

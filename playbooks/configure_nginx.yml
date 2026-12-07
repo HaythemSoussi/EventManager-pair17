@@ -1,0 +1,37 @@
+---
+- name: Configure Nginx reverse proxy and static frontend on Laptop B
+  hosts: laptop_b
+  become: true
+  tasks:
+    - name: Ensure static HTML directory exists
+      file:
+        path: /usr/share/nginx/html
+        state: directory
+        mode: "0755"
+
+    - name: Copy frontend HTML pages
+      copy:
+        src: ../frontend/public/
+        dest: /usr/share/nginx/html/
+        mode: "0644"
+
+    - name: Deploy Nginx configuration
+      copy:
+        src: ../nginx.conf
+        dest: /etc/nginx/conf.d/default.conf
+        mode: "0644"
+      notify: Reload Nginx
+
+    - name: Allow HTTP traffic on firewalld if active
+      ansible.posix.firewalld:
+        port: 80/tcp
+        permanent: true
+        state: enabled
+        immediate: true
+      ignore_errors: true
+
+  handlers:
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: reloaded
