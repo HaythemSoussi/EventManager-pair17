@@ -44,12 +44,17 @@ resource "kubernetes_deployment" "backend" {
         security_context {
           run_as_non_root = true
           run_as_user     = 1000
+          fs_group        = 1000
         }
-
+        automount_service_account_token = false
+        enable_service_links            = false
         container {
           name  = "backend"
           image = var.backend_image
-
+          env {
+            name  = "DATABASE_URL"
+            value = "sqlite:////app/data/events.db"
+          }
           port {
             container_port = 8000
           }
@@ -76,13 +81,13 @@ resource "kubernetes_deployment" "backend" {
           }
 
           volume_mount {
-            name       = "sqlite-storage"
+            name       = "sqlite-data"
             mount_path = "/app/data"
           }
         }
 
         volume {
-          name = "sqlite-storage"
+          name = "sqlite-data"
 
           persistent_volume_claim {
             claim_name = kubernetes_persistent_volume_claim.sqlite_pvc.metadata[0].name

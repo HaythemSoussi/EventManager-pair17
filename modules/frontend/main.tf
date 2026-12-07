@@ -1,6 +1,8 @@
+
 resource "kubernetes_deployment" "frontend_deployment" {
   metadata {
     name = "frontend-deployment"
+
     labels = {
       app = "frontend"
     }
@@ -23,15 +25,28 @@ resource "kubernetes_deployment" "frontend_deployment" {
       }
 
       spec {
+        automount_service_account_token = false
+        enable_service_links            = false
         container {
           name  = "frontend"
           image = var.frontend_image
+
           port {
-            container_port = 80
+            container_port = 8080
+          }
+
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            allow_privilege_escalation = false
+
+            capabilities {
+              drop = ["ALL"]
+            }
           }
 
           env {
-            name  = "VITE_API_BASE_URL"
+            name  = "BACKEND_URL"
             value = var.backend_api_url
           }
 
@@ -61,7 +76,7 @@ resource "kubernetes_service" "frontend_service" {
 
     port {
       port        = 80
-      target_port = 80
+      target_port = 8080
     }
   }
 }
