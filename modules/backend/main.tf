@@ -93,7 +93,10 @@ resource "kubernetes_deployment" "backend" {
               }
             }
           }
-
+          env {
+            name  = "ENABLE_METRICS"
+            value = "true"
+          }
           port {
             container_port = 8000
           }
