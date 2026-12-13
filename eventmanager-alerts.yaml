@@ -1,0 +1,24 @@
+﻿apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: eventmanager-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+  - name: eventmanager.rules
+    rules:
+    - alert: HighErrorRate
+      expr: |
+        (
+          sum(rate(http_requests_total{status=~"[45]..",handler!="/metrics"}[1m]))
+          /
+          clamp_min(sum(rate(http_requests_total{handler!="/metrics"}[1m])), 0.001)
+        ) * 100 > 10
+      for: 30s
+      labels:
+        severity: warning
+      annotations:
+        summary: "High HTTP error rate"
+        description: "More than 10% of backend requests return HTTP 4xx or 5xx."
