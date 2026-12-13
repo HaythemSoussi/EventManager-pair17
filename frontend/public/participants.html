@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Participants Management</title>
+</head>
+<body>
+  <header>
+    <h1>Participants</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+
+  <main>
+    <form id="register-participant-form">
+      <label for="event-id">Event ID</label>
+      <input type="number" id="event-id" min="1" required />
+
+      <label for="participant-name">Full Name</label>
+      <input type="text" id="participant-name" required />
+
+      <label for="participant-email">Email</label>
+      <input type="email" id="participant-email" required />
+
+      <button type="submit">Register Participant</button>
+    </form>
+
+    <p id="feedback"></p>
+
+    <h2>All Participants</h2>
+    <ul id="all-participants"></ul>
+  </main>
+
+  <script>
+    const form = document.getElementById("register-participant-form");
+    const listEl = document.getElementById("all-participants");
+    const feedback = document.getElementById("feedback");
+
+    async function loadParticipants() {
+      try {
+        const res = await fetch("/participants/");
+        if (!res.ok) {
+          throw new Error("Could not load participants.");
+        }
+
+        const data = await res.json();
+        const items = Array.isArray(data) ? data : (data.participants || []);
+
+        listEl.replaceChildren();
+
+        items.forEach((participant) => {
+          const li = document.createElement("li");
+          li.textContent = `${participant.name || ""} (${participant.email || ""})`;
+          listEl.appendChild(li);
+        });
+      } catch (error) {
+        feedback.textContent = error.message;
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      feedback.textContent = "Registering participant...";
+
+      const eventId = parseInt(document.getElementById("event-id").value, 10);
+
+      const participant = {
+        name: document.getElementById("participant-name").value.trim(),
+        email: document.getElementById("participant-email").value.trim()
+      };
+
+      try {
+        // Step 1: Create the participant
+        const participantRes = await fetch("/participants/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(participant)
+        });
+
+        const participantData = await participantRes.json();
+
+        if (!participantRes.ok) {
+          throw new Error(
+            participantData.detail || "Could not create participant."
+          );
+        }
+
+        // Step 2: Register the participant for the selected event
+        const registrationRes = await fetch(
+          `/events/${eventId}/register/${participantData.id}`,
+          { method: "POST" }
+        );
+
+        const registrationData = await registrationRes.json().catch(() => ({}));
+
+        if (!registrationRes.ok) {
+          throw new Error(
+            registrationData.detail || "Participant created, but event registration failed."
+          );
+        }
+
+        feedback.textContent = "Participant successfully registered!";
+        form.reset();
+        await loadParticipants();
+
+      } catch (error) {
+        feedback.textContent = error.message;
+      }
+    });
+
+    loadParticipants();
+  </script>
+</body>
+</html>

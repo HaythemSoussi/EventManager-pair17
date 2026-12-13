@@ -15,3 +15,21 @@ variable "backend_api_url" {
   type        = string
   default     = "http://backend-service:8000"
 }
+
+variable "postgres_user" {
+  description = "PostgreSQL username"
+  type        = string
+  default     = "eventmanager"
+}
+
+variable "postgres_password" {
+  description = "PostgreSQL password"
+  type        = string
+  sensitive   = true
+}
+
+variable "postgres_db" {
+  description = "PostgreSQL database name"
+  type        = string
+  default     = "eventsdb"
+}

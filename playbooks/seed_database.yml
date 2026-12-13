@@ -1,0 +1,54 @@
+---
+- name: Seed events into Kubernetes PostgreSQL
+  hosts: local
+  gather_facts: false
+
+  tasks:
+    - name: Wait for PostgreSQL to be ready
+      command:
+        argv:
+          - kubectl
+          - exec
+          - deployment/postgres-deployment
+          - --
+          - pg_isready
+          - -U
+          - eventmanager
+          - -d
+          - eventsdb
+      register: pg_ready
+      until: pg_ready.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Insert initial events idempotently
+      command:
+        argv:
+          - kubectl
+          - exec
+          - deployment/postgres-deployment
+          - --
+          - psql
+          - -v
+          - ON_ERROR_STOP=1
+          - -U
+          - eventmanager
+          - -d
+          - eventsdb
+          - -c
+          - >-
+            INSERT INTO events (title, description, date, location, capacity)
+            SELECT 'Cloud Native Meetup', 'Cloud native community event',
+            '2027-01-15', 'Constantine', 100
+            WHERE NOT EXISTS (
+              SELECT 1 FROM events WHERE title = 'Cloud Native Meetup'
+            );
+            INSERT INTO events (title, description, date, location, capacity)
+            SELECT 'Kubernetes Workshop', 'Hands-on Kubernetes workshop',
+            '2027-01-20', 'Algiers', 60
+            WHERE NOT EXISTS (
+              SELECT 1 FROM events WHERE title = 'Kubernetes Workshop'
+            );
+      register: seed_result
+      changed_when: "'INSERT 0 1' in seed_result.stdout"

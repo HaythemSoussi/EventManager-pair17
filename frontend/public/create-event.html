@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Event</title>
+</head>
+<body>
+  <header>
+    <h1>Create New Event</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+
+  <main>
+    <form id="create-event-form">
+      <label for="title">Title</label>
+      <input type="text" id="title" required />
+
+      <label for="description">Description</label>
+      <textarea id="description"></textarea>
+
+      <label for="date">Date</label>
+      <input type="date" id="date" required />
+
+      <label for="location">Location</label>
+      <input type="text" id="location" required />
+
+      <label for="capacity">Capacity</label>
+      <input type="number" id="capacity" min="1" required />
+
+      <button type="submit" id="submit-btn">Create Event</button>
+    </form>
+
+    <div id="feedback"></div>
+  </main>
+
+  <script>
+    document.getElementById("create-event-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const feedback = document.getElementById("feedback");
+      const payload = {
+        title: document.getElementById("title").value.trim(),
+        description: document.getElementById("description").value.trim(),
+        date: document.getElementById("date").value,
+        location: document.getElementById("location").value.trim(),
+        capacity: parseInt(document.getElementById("capacity").value, 10)
+      };
+
+      try {
+        const res = await fetch("/events/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          feedback.textContent = data.detail || "Failed to create event.";
+          return;
+        }
+
+        window.location.href = `event-details.html?id=${data.id}&created=1`;
+      } catch (error) {
+        feedback.textContent = "Unable to contact the backend.";
+      }
+    });
+  </script>
+</body>
+</html>

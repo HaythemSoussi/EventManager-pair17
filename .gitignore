@@ -18,3 +18,15 @@ events.db
 *.tfstate
 *.tfstate.*
 *.tfvars
+# Local GitHub Actions runners
+actions-runner/
+actions-runner2/
+
+# Local tools and Terraform plans
+kubectl.exe
+tfplan
+*.tfplan
+
+# Terraform local state and cache
+terraform.tfstate
+terraform.tfstate.backup

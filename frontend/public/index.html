@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Event Manager - Catalog</title>
+</head>
+<body>
+  <header>
+    <h1>Event Catalog</h1>
+    <nav>
+      <a href="index.html">Catalog</a> |
+      <a href="create-event.html">Create Event</a> |
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+  <main>
+    <input type="text" id="search-input" placeholder="Search events by title or location..." />
+    <div id="events-list"></div>
+  </main>
+  <script>
+    let allEvents = [];
+    const listEl = document.getElementById("events-list");
+    const searchEl = document.getElementById("search-input");
+
+    function renderEvents(items) {
+      listEl.innerHTML = items.map(ev => `
+        <div class="event-card">
+          <h2>${ev.title}</h2>
+          <p>Location: ${ev.location} | Capacity: ${ev.capacity}</p>
+          <a href="event-details.html?id=${ev.id}">View Details</a>
+        </div>
+      `).join("");
+    }
+
+    searchEl.addEventListener("input", () => {
+      const q = searchEl.value.toLowerCase();
+      renderEvents(allEvents.filter(e =>
+        e.title.toLowerCase().includes(q) || e.location.toLowerCase().includes(q)
+      ));
+    });
+
+    fetch("/events/")
+      .then(res => res.json())
+      .then(data => {
+        allEvents = Array.isArray(data) ? data : (data.events || []);
+        renderEvents(allEvents);
+      })
+      .catch(() => {
+        listEl.innerHTML = "<p>Unable to load events.</p>";
+      });
+  </script>
+</body>
+</html>
