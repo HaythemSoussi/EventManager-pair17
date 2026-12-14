@@ -96,16 +96,15 @@ jobs:
             throw "Terraform state missing. Deployment cancelled."
           }
 
-          $trackedState = git ls-files --error-unmatch terraform.tfstate 2>$null
-          $gitExitCode = $LASTEXITCODE
+          $trackedState = git ls-files -- terraform.tfstate
 
-          if ($gitExitCode -ne 0) {
-             throw "unable to inspect git index."
-           }
+          if ($LASTEXITCODE -ne 0) {
+           throw "Unable to inspect Git index."
+          }
 
-          if ($gitExitCode -ne 1) {
-            throw "Terraform state is tracked by Git. Synchronization cancelled."
-           }
+          if ($trackedState) {
+           throw "Terraform state is tracked by Git. Synchronization cancelled."
+          }
 
           Write-Host "Terraform state is not tracked by Git. OK."
 
