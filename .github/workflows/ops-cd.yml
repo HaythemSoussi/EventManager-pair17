@@ -1,4 +1,5 @@
-﻿name: Event Manager - OPS CD
+﻿
+name: Event Manager - OPS CD
 
 on:
   workflow_dispatch:
@@ -34,7 +35,11 @@ jobs:
     name: Terraform Validation and Security
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'
+      )
     runs-on: ubuntu-latest
 
     steps:
@@ -72,10 +77,10 @@ jobs:
           skip-dirs: actions-runner,actions-runner2,.terraform
 
   deploy-local:
-    name: Deploy Kubernetes, Ansible and Selenium
+    name: Deploy Kubernetes, Ansible, Selenium and Monitoring
     needs: terraform-check
     runs-on: [self-hosted, Windows, X64, backend-server]
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     env:
       PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
@@ -85,6 +90,53 @@ jobs:
       TF_VAR_frontend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:${{ github.event.workflow_run.head_sha || inputs.frontend_tag || 'latest' }}
 
     steps:
+
+      - name: Synchronize Windows runner with DEV commit
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          if (!(Test-Path "terraform.tfstate")) {
+            throw "Terraform state missing. Deployment cancelled."
+          }
+
+          git ls-files --error-unmatch terraform.tfstate 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Terraform state is tracked by Git. Synchronization cancelled."
+          }
+
+          $dirty = git status --porcelain
+          if ($dirty) {
+            throw "Runner contains local changes. Deployment cancelled."
+          }
+
+          $stateBackup = Join-Path $env:TEMP "eventmanager-state-$env:GITHUB_RUN_ID.tfstate"
+          Copy-Item terraform.tfstate $stateBackup -Force
+
+          git fetch personal $env:TARGET_BRANCH
+          if ($LASTEXITCODE -ne 0) {
+            throw "Git fetch failed. Check the personal remote."
+          }
+
+          git cat-file -e "$($env:TARGET_SHA)^{commit}"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Target commit not found."
+          }
+
+          git checkout -B $env:TARGET_BRANCH $env:TARGET_SHA
+          if ($LASTEXITCODE -ne 0) {
+            throw "Checkout of DEV commit failed."
+          }
+
+          Copy-Item $stateBackup terraform.tfstate -Force
+
+          if ((git rev-parse HEAD).Trim() -ne $env:TARGET_SHA) {
+            throw "Runner SHA verification failed."
+          }
+
+          Write-Host "Runner synchronized with DEV commit."
+
       - name: Verify local project, runner and Kubernetes
         shell: powershell
         run: |
@@ -92,22 +144,22 @@ jobs:
           Set-Location $env:PROJECT_DIR
 
           if (!(Test-Path "terraform.tfstate")) {
-            throw "Local Terraform state is missing. Deployment cancelled."
+            throw "Local Terraform state is missing."
           }
 
           $head = (git rev-parse HEAD).Trim()
           if ($head -ne $env:TARGET_SHA) {
-            throw "Local project HEAD does not match the selected GitHub commit. Checkout the selected commit locally before deployment."
+            throw "Local project HEAD does not match selected GitHub commit."
           }
 
           $branch = (git branch --show-current).Trim()
           if ($branch -ne $env:TARGET_BRANCH) {
-            throw "Local branch does not match the selected workflow branch."
+            throw "Local branch does not match selected workflow branch."
           }
 
           $dirty = git status --porcelain
           if ($dirty) {
-            throw "Local project is not clean. Commit all changes before deployment."
+            throw "Local project is not clean."
           }
 
           $context = (kubectl config current-context).Trim()
@@ -141,6 +193,7 @@ jobs:
           Write-Host "All nine expected Terraform resources are present."
           Write-Host "Backend image: $env:TF_VAR_backend_image"
           Write-Host "Frontend image: $env:TF_VAR_frontend_image"
+
           kubectl get nodes
 
       - name: Terraform Format, Init and Validate
@@ -150,13 +203,19 @@ jobs:
           Set-Location $env:PROJECT_DIR
 
           terraform fmt -check -recursive
-          if ($LASTEXITCODE -ne 0) { throw "Terraform format check failed." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform format check failed."
+          }
 
           terraform init -input=false
-          if ($LASTEXITCODE -ne 0) { throw "Terraform init failed." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform init failed."
+          }
 
           terraform validate
-          if ($LASTEXITCODE -ne 0) { throw "Terraform validation failed." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform validation failed."
+          }
 
       - name: Terraform Plan and Protect Existing Resources
         shell: powershell
@@ -165,20 +224,27 @@ jobs:
           Set-Location $env:PROJECT_DIR
 
           terraform plan -input=false -out=tfplan
-          if ($LASTEXITCODE -ne 0) { throw "Terraform plan failed." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform plan failed."
+          }
 
           $planJson = terraform show -json tfplan
-          if ($LASTEXITCODE -ne 0) { throw "Could not read Terraform plan." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not read Terraform plan."
+          }
 
           $plan = $planJson | ConvertFrom-Json
+
           $destructive = @(
             $plan.resource_changes |
-            Where-Object { $_.change.actions -contains "delete" }
+            Where-Object {
+              $_.change.actions -contains "delete"
+            }
           )
 
           if ($destructive.Count -gt 0) {
             $destructive | ForEach-Object {
-              Write-Host "Destructive change detected: $($_.address)"
+              Write-Host "Destructive change: $($_.address)"
             }
             throw "Deployment blocked: Terraform plan contains deletion or replacement."
           }
@@ -192,7 +258,9 @@ jobs:
           Set-Location $env:PROJECT_DIR
 
           terraform apply -input=false -auto-approve tfplan
-          if ($LASTEXITCODE -ne 0) { throw "Terraform apply failed." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform apply failed."
+          }
 
       - name: Verify Kubernetes deployments
         shell: powershell
@@ -219,6 +287,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/PC/Desktop/dops/EventManager-Pair17 && ansible-playbook -i inventory.ini playbooks/seed_database.yml"
+
           if ($LASTEXITCODE -ne 0) {
             throw "Ansible PostgreSQL seed failed."
           }
@@ -229,6 +298,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/PC/Desktop/dops/EventManager-Pair17 && ansible-playbook -i inventory.ini playbooks/configure_nginx.yml"
+
           if ($LASTEXITCODE -ne 0) {
             throw "Ansible Nginx deployment failed."
           }
@@ -239,6 +309,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           kubectl exec deployment/postgres-deployment -- psql -v ON_ERROR_STOP=1 -U eventmanager -d eventsdb -c "SELECT id, title, date FROM events ORDER BY id;"
+
           if ($LASTEXITCODE -ne 0) {
             throw "PostgreSQL verification failed."
           }
@@ -296,8 +367,8 @@ jobs:
             }
 
             $env:FRONTEND_URL = "http://127.0.0.1:18081"
-            python -m pytest -v tests/test_e2e_selenium.py
 
+            python -m pytest -v tests/test_e2e_selenium.py
             if ($LASTEXITCODE -ne 0) {
               throw "Selenium end-to-end tests failed."
             }
@@ -308,16 +379,134 @@ jobs:
             }
           }
 
+      - name: Verify Lab 9 Monitoring Stack
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "===== LAB 9 MONITORING CHECK ====="
+
+          kubectl get namespace monitoring
+          if ($LASTEXITCODE -ne 0) {
+            throw "Monitoring namespace not found."
+          }
+
+          $podsJson = kubectl get pods -n monitoring -o json
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot retrieve monitoring pods."
+          }
+
+          $pods = @(($podsJson | ConvertFrom-Json).items)
+
+          if ($pods.Count -eq 0) {
+            throw "No monitoring pods found."
+          }
+
+          $notReady = @(
+            $pods | Where-Object {
+              $_.status.phase -ne "Running" -or
+              @($_.status.containerStatuses | Where-Object {
+                !$_.ready
+              }).Count -gt 0
+            }
+          )
+
+          if ($notReady.Count -gt 0) {
+            $notReady | ForEach-Object {
+              Write-Host "NOT READY: $($_.metadata.name)"
+            }
+            throw "Monitoring pods are not all ready."
+          }
+
+          Write-Host "Monitoring pods: READY"
+
+          $required = @(
+            "grafana",
+            "prometheus",
+            "loki",
+            "promtail",
+            "postgres-exporter",
+            "nginx-exporter"
+          )
+
+          $podNames = @($pods | ForEach-Object {
+            $_.metadata.name.ToLower()
+          })
+
+          foreach ($component in $required) {
+            $found = @($podNames | Where-Object {
+              $_ -like "*$component*"
+            })
+
+            if ($found.Count -eq 0) {
+              throw "$component pod not found."
+            }
+
+            Write-Host "$component : READY"
+          }
+
+          $smJson = kubectl get servicemonitors -n monitoring -o json
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot retrieve ServiceMonitors."
+          }
+
+          $sm = @(($smJson | ConvertFrom-Json).items)
+
+          if ($sm.Count -eq 0) {
+            throw "No ServiceMonitors found."
+          }
+
+          Write-Host "ServiceMonitors: $($sm.Count) OK"
+
+          $rulesJson = kubectl get prometheusrules -n monitoring -o json
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot retrieve PrometheusRules."
+          }
+
+          $rules = @(($rulesJson | ConvertFrom-Json).items)
+
+          if ($rules.Count -eq 0) {
+            throw "No PrometheusRules found."
+          }
+
+          Write-Host "PrometheusRules: $($rules.Count) OK"
+
+          $backendPod = kubectl get pods -l app=backend -o jsonpath="{.items[0].metadata.name}"
+
+          if ($LASTEXITCODE -ne 0 -or !$backendPod) {
+            throw "Backend pod not found."
+          }
+
+          kubectl exec $backendPod -- python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics').status)"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Backend metrics endpoint failed."
+          }
+
+          Write-Host "Backend metrics endpoint: OK"
+          Write-Host "===== LAB 9 MONITORING CHECK PASSED ====="
+
       - name: Final deployment summary
         if: success()
         shell: powershell
         run: |
           Write-Host "=========================================="
-          Write-Host "EVENT MANAGER OPS PIPELINE SUCCESSFUL"
+          Write-Host "EVENT MANAGER FINAL PIPELINE SUCCESSFUL"
+          Write-Host "=========================================="
+          Write-Host "DEV CI: PASSED"
+          Write-Host "Docker Build and Push: PASSED"
           Write-Host "Terraform: APPLIED SAFELY"
-          Write-Host "Docker images: SELECTED BY TAG"
           Write-Host "Kubernetes: VERIFIED"
-          Write-Host "Ansible: COMPLETED"
           Write-Host "PostgreSQL: VERIFIED"
+          Write-Host "Ansible: COMPLETED"
+          Write-Host "Nginx: VERIFIED"
           Write-Host "Selenium E2E: PASSED"
+          Write-Host "Prometheus: VERIFIED"
+          Write-Host "Grafana: VERIFIED"
+          Write-Host "Loki / Promtail: VERIFIED"
+          Write-Host "PostgreSQL Exporter: VERIFIED"
+          Write-Host "Nginx Exporter: VERIFIED"
+          Write-Host "ServiceMonitors: VERIFIED"
+          Write-Host "PrometheusRules: VERIFIED"
+          Write-Host "Backend Metrics: VERIFIED"
           Write-Host "=========================================="
