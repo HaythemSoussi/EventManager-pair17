@@ -33,13 +33,8 @@ jobs:
 
   terraform-check:
     name: Terraform Validation and Security
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push'
-      )
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+      
     runs-on: ubuntu-latest
 
     steps:
@@ -101,10 +96,17 @@ jobs:
             throw "Terraform state missing. Deployment cancelled."
           }
 
-          git ls-files --error-unmatch terraform.tfstate 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            throw "Terraform state is tracked by Git. Synchronization cancelled."
+          $trackedState = git ls-files -- terraform.tfstate
+
+          if ($LASTEXITCODE -ne 0) {
+           throw "Unable to inspect Git index."
           }
+
+          if ($trackedState) {
+           throw "Terraform state is tracked by Git. Synchronization cancelled."
+          }
+
+          Write-Host "Terraform state is not tracked by Git. OK."
 
           $dirty = git status --porcelain
           if ($dirty) {
