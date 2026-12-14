@@ -4,15 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       backend_tag:
-        description: "Backend Docker image tag (e.g. latest or commit SHA)"
+        description: "Backend Docker image tag"
         required: true
         default: "latest"
         type: string
       frontend_tag:
-        description: "Frontend Docker image tag (e.g. latest or commit SHA)"
+        description: "Frontend Docker image tag"
         required: true
         default: "latest"
         type: string
+
+  workflow_run:
+    workflows: ["Event Manager - DEV CI"]
+    types:
+      - completed
+    branches:
+      - feature/lab9-monitoring
 
 permissions:
   contents: read
@@ -22,13 +29,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
   terraform-check:
     name: Terraform Validation and Security
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -66,8 +79,10 @@ jobs:
 
     env:
       PROJECT_DIR: 'C:\Users\PC\Desktop\dops\EventManager-Pair17'
-      TF_VAR_backend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-backend:${{ inputs.backend_tag }}
-      TF_VAR_frontend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:${{ inputs.frontend_tag }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TARGET_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+      TF_VAR_backend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-backend:${{ github.event.workflow_run.head_sha || inputs.backend_tag || 'latest' }}
+      TF_VAR_frontend_image: ${{ secrets.DOCKER_HUB_USERNAME }}/eventmanager-frontend:${{ github.event.workflow_run.head_sha || inputs.frontend_tag || 'latest' }}
 
     steps:
       - name: Verify local project, runner and Kubernetes
@@ -81,12 +96,12 @@ jobs:
           }
 
           $head = (git rev-parse HEAD).Trim()
-          if ($head -ne $env:GITHUB_SHA) {
+          if ($head -ne $env:TARGET_SHA) {
             throw "Local project HEAD does not match the selected GitHub commit. Checkout the selected commit locally before deployment."
           }
 
           $branch = (git branch --show-current).Trim()
-          if ($branch -ne $env:GITHUB_REF_NAME) {
+          if ($branch -ne $env:TARGET_BRANCH) {
             throw "Local branch does not match the selected workflow branch."
           }
 
