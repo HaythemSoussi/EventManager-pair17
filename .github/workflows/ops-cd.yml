@@ -139,6 +139,27 @@ jobs:
 
           Write-Host "Runner synchronized with DEV commit."
 
+      - name: Terraform Format, Init and Validate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:PROJECT_DIR
+
+          terraform fmt -check -recursive
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform format check failed."
+          }
+
+          terraform init -input=false -lockfile=readonly
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform init failed."
+          }
+
+          terraform validate
+          if ($LASTEXITCODE -ne 0) {
+            throw "Terraform validation failed."
+          }
+
       - name: Verify local project, runner and Kubernetes
         shell: powershell
         run: |
@@ -197,27 +218,6 @@ jobs:
           Write-Host "Frontend image: $env:TF_VAR_frontend_image"
 
           kubectl get nodes
-
-      - name: Terraform Format, Init and Validate
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Set-Location $env:PROJECT_DIR
-
-          terraform fmt -check -recursive
-          if ($LASTEXITCODE -ne 0) {
-            throw "Terraform format check failed."
-          }
-
-          terraform init -input=false
-          if ($LASTEXITCODE -ne 0) {
-            throw "Terraform init failed."
-          }
-
-          terraform validate
-          if ($LASTEXITCODE -ne 0) {
-            throw "Terraform validation failed."
-          }
 
       - name: Terraform Plan and Protect Existing Resources
         shell: powershell
