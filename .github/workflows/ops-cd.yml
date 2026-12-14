@@ -225,7 +225,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Set-Location $env:PROJECT_DIR
 
-          terraform plan -input=false -out=tfplan
+          terraform plan -input=false -out=tfplan -var="backend_image=$env:TF_VAR_backend_image"
           if ($LASTEXITCODE -ne 0) {
             throw "Terraform plan failed."
           }
