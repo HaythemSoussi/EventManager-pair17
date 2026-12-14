@@ -3,7 +3,7 @@
 on:
   push:
     branches:
-      - feature/lab8-postgres-backend
+      - feature/lab9-monitoring
   pull_request:
     branches:
       - main

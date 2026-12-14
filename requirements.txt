@@ -1,9 +1,9 @@
-fastapi
+fastapi==0.115.14
+starlette==0.46.2
 uvicorn[standard]
 sqlalchemy
 pydantic[email]
 pytest
 httpx
-
 psycopg2-binary
 prometheus-fastapi-instrumentator==6.1.0
